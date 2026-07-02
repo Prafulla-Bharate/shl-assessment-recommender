@@ -14,6 +14,21 @@ from app.schemas import Message
 from app import agent as agent_module
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def mock_gemini_embeddings(monkeypatch):
+    monkeypatch.setattr(
+        agent_module.llm, "get_embeddings_batch",
+        lambda texts: [[0.0] * 768 for _ in texts]
+    )
+    monkeypatch.setattr(
+        agent_module.llm, "get_embedding",
+        lambda text: [0.0] * 768
+    )
+
+
 def make_agent():
     catalog = Catalog()
     index = VectorIndex(catalog)

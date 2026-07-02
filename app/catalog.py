@@ -75,13 +75,11 @@ class Catalog:
 
 
 class VectorIndex:
-    """Wraps a SentenceTransformer encoder + FAISS IndexFlatIP over the catalog."""
+    """Wraps a cloud-based Gemini embedding model + FAISS IndexFlatIP over the catalog."""
 
     def __init__(self, catalog: Catalog, index_dir: str = config.INDEX_DIR):
-        from sentence_transformers import SentenceTransformer
         self.catalog = catalog
         self.index_dir = index_dir
-        self.model = SentenceTransformer(config.EMBEDDING_MODEL)
         self.index = self._build_or_load()
 
     def _vectors_path(self) -> str:
@@ -96,21 +94,28 @@ class VectorIndex:
     def _build_or_load(self) -> faiss.Index:
         os.makedirs(self.index_dir, exist_ok=True)
 
-        # Rebuild if there's no cached index, or the catalog changed size
-        # (cheap staleness check good enough for this assignment's scale).
+        # Rebuild if there's no cached index, or the catalog changed size, or model type changed
         stale = True
         if os.path.exists(self._faiss_path()) and os.path.exists(self._meta_path()):
-            with open(self._meta_path(), "r") as f:
-                meta = json.load(f)
-            stale = meta.get("n_items") != len(self.catalog.items)
+            try:
+                with open(self._meta_path(), "r") as f:
+                    meta = json.load(f)
+                stale = (meta.get("n_items") != len(self.catalog.items) or meta.get("model") != "gemini-2")
+            except Exception:
+                stale = True
 
         if not stale:
-            return faiss.read_index(self._faiss_path())
+            try:
+                return faiss.read_index(self._faiss_path())
+            except Exception:
+                stale = True
 
+        # Build index from scratch using Gemini Embeddings API
+        from app import llm
         texts = [_item_to_text(item) for item in self.catalog.items]
-        embeddings = self.model.encode(
-            texts, convert_to_numpy=True, show_progress_bar=False, normalize_embeddings=True
-        ).astype("float32")
+        raw_embeddings = llm.get_embeddings_batch(texts)
+        embeddings = np.array(raw_embeddings, dtype="float32")
+        faiss.normalize_L2(embeddings)
 
         dim = embeddings.shape[1]
         index = faiss.IndexFlatIP(dim)
@@ -119,7 +124,7 @@ class VectorIndex:
         faiss.write_index(index, self._faiss_path())
         np.save(self._vectors_path(), embeddings)
         with open(self._meta_path(), "w") as f:
-            json.dump({"n_items": len(self.catalog.items)}, f)
+            json.dump({"n_items": len(self.catalog.items), "model": "gemini-2"}, f)
 
         return index
 
@@ -127,7 +132,12 @@ class VectorIndex:
         if not self.catalog.items:
             return []
         k = min(k, len(self.catalog.items))
-        q = self.model.encode([query], convert_to_numpy=True, normalize_embeddings=True).astype("float32")
+        
+        from app import llm
+        embedding = llm.get_embedding(query)
+        q = np.array([embedding], dtype="float32")
+        faiss.normalize_L2(q)
+        
         scores, idxs = self.index.search(q, k)
         results = []
         for score, idx in zip(scores[0], idxs[0]):

@@ -64,3 +64,33 @@ def generate_text(system: str, prompt: str, temperature: float = 0.3) -> str:
         generation_config=genai.GenerationConfig(temperature=temperature),
     )
     return (resp.text or "").strip()
+
+
+def get_embedding(text: str) -> list[float]:
+    _ensure_configured()
+    response = genai.embed_content(
+        model="models/gemini-embedding-2",
+        content=text,
+        task_type="retrieval_query"
+    )
+    return response["embedding"]
+
+
+def get_embeddings_batch(texts: list[str]) -> list[list[float]]:
+    _ensure_configured()
+    import time
+    chunk_size = 90
+    results = []
+    for i in range(0, len(texts), chunk_size):
+        chunk = texts[i : i + chunk_size]
+        print(f"Embedding chunk {i // chunk_size + 1} of {((len(texts) - 1) // chunk_size) + 1} ({len(chunk)} items)...")
+        response = genai.embed_content(
+            model="models/gemini-embedding-2",
+            content=chunk,
+            task_type="retrieval_document"
+        )
+        results.extend(response["embedding"])
+        if i + chunk_size < len(texts):
+            print("Rate limit safety sleep (60 seconds)...")
+            time.sleep(60)
+    return results
