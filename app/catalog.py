@@ -14,7 +14,6 @@ from typing import List
 
 import faiss
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 from app import config
 from app.schemas import CatalogItem
@@ -79,6 +78,7 @@ class VectorIndex:
     """Wraps a SentenceTransformer encoder + FAISS IndexFlatIP over the catalog."""
 
     def __init__(self, catalog: Catalog, index_dir: str = config.INDEX_DIR):
+        from sentence_transformers import SentenceTransformer
         self.catalog = catalog
         self.index_dir = index_dir
         self.model = SentenceTransformer(config.EMBEDDING_MODEL)
